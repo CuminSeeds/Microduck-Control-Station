@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "asset": "microduck",
+  "coordinate_system": "z_up",
+  "joints": [
+    {
+      "index": 0,
+      "name": "left_hip_yaw",
+      "parent": "trunk"
+    },
+    {
+      "index": 1,
+      "name": "left_hip_roll",
+      "parent": "trunk"
+    },
+    {
+      "index": 2,
+      "name": "left_hip_pitch",
+      "parent": "trunk"
+    },
+    {
+      "index": 3,
+      "name": "left_knee",
+      "parent": "trunk"
+    },
+    {
+      "index": 4,
+      "name": "left_ankle",
+      "parent": "trunk"
+    },
+    {
+      "index": 5,
+      "name": "neck_pitch",
+      "parent": "head"
+    },
+    {
+      "index": 6,
+      "name": "head_pitch",
+      "parent": "head"
+    },
+    {
+      "index": 7,
+      "name": "head_yaw",
+      "parent": "head"
+    },
+    {
+      "index": 8,
+      "name": "head_roll",
+      "parent": "head"
+    },
+    {
+      "index": 9,
+      "name": "mouth",
+      "parent": "head"
+    },
+    {
+      "index": 10,
+      "name": "right_hip_yaw",
+      "parent": "trunk"
+    },
+    {
+      "index": 11,
+      "name": "right_hip_roll",
+      "parent": "trunk"
+    },
+    {
+      "index": 12,
+      "name": "right_hip_pitch",
+      "parent": "trunk"
+    },
+    {
+      "index": 13,
+      "name": "right_knee",
+      "parent": "trunk"
+    },
+    {
+      "index": 14,
+      "name": "right_ankle",
+      "parent": "trunk"
+    }
+  ],
+  "bodies": [
+    {
+      "name": "trunk",
+      "parent": null,
+      "position": [
+        0,
+        0,
+        0.12
+      ]
+    },
+    {
+      "name": "head",
+      "parent": "trunk",
+      "position": [
+        0.12,
+        0,
+        0.28
+      ]
+    },
+    {
+      "name": "left_leg",
+      "parent": "trunk",
+      "position": [
+        0,
+        0.105,
+        0
+      ]
+    },
+    {
+      "name": "right_leg",
+      "parent": "trunk",
+      "position": [
+        0,
+        -0.105,
+        0
+      ]
+    }
+  ],
+  "visual_meshes": [
+    "22x16x4_bearing__configuration__22x16x4_sealed",
+    "ankle_left",
+    "ankle_right",
+    "bearing_f6700",
+    "bottom_head_shell",
+    "cable_guide",
+    "eye",
+    "face_part",
+    "flash_lens",
+    "foot_left",
+    "foot_right",
+    "hip_l",
+    "jaw",
+    "jaw_soft",
+    "left_shell",
+    "leg_left",
+    "leg_right",
+    "neck",
+    "neck_pitch",
+    "np_f550_f570_3200mah",
+    "power_support",
+    "prt0001",
+    "right_shell",
+    "shaft_sleeve",
+    "soft_mouth_top",
+    "sole_left__insert_molding",
+    "sole_right__insert_molding",
+    "th_6p_l5_8_w5_8_p2_00_ls4_5_tl",
+    "top_head_shell",
+    "trunk_base",
+    "upper_leg_left",
+    "upper_leg_right",
+    "upper_leg_rigidity_plate_left",
+    "upper_leg_rigidity_plate_right",
+    "xl330_mg",
+    "xl330_pg",
+    "yaw2roll",
+    "yaw_bearing_surface",
+    "yaw_roll_motion"
+  ]
+}
