@@ -16,7 +16,10 @@ export class VoiceCapture {
   async start(onLevel: (level: number) => void, onLimit: () => void) {
     this.cancelled = false
     const pendingStream = navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      // Keep capture constraints unconstrained. Requiring a mono channel and every DSP
+      // feature can make some Windows/browser device stacks wait or reject the stream.
+      // The processing context is resampled to 16 kHz below, and only channel zero is used.
+      audio: true,
       video: false,
     })
     let timeoutId = 0

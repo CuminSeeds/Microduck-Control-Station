@@ -7,6 +7,25 @@ import { VoiceCapture } from './voiceCapture'
 type Recording = { name: string; size: number; modified: number }
 type VoiceStatus = { available: boolean; runtime?: string | null; model?: string; missing?: string[]; sample_rate?: number; max_seconds?: number }
 type VoiceEvent = { request_id?: string; source?: string; text?: string; intent?: string; status?: string; reason?: string; ts_ms?: number | null }
+
+async function microphoneDiagnostic() {
+  const details = [window.isSecureContext ? '安全页面' : '非安全页面']
+  try {
+    const permission = await navigator.permissions.query({ name: 'microphone' as PermissionName })
+    details.push('浏览器权限 ' + permission.state)
+  } catch {
+    details.push('浏览器未提供权限状态')
+  }
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices()
+    const count = devices.filter(device => device.kind === 'audioinput').length
+    details.push('检测到 ' + count + ' 个输入设备')
+  } catch {
+    details.push('无法枚举输入设备')
+  }
+  return details.join('，')
+}
+
 export const limits = {
   slow: [0.2, 0.15, 0.5],
   normal: [0.3, 0.25, 0.8],
@@ -282,9 +301,16 @@ export function useStation() {
         setVoiceStarting(false)
       }
       await capture.cancel()
-      if (!cancelled) report(problem instanceof Error && problem.name === 'NotAllowedError'
-        ? new Error('麦克风权限被拒绝，请允许本机页面使用麦克风')
-        : problem)
+      if (!cancelled) {
+        if (problem instanceof Error && problem.message.includes('等待麦克风超时')) {
+          const diagnostic = await microphoneDiagnostic()
+          report(new Error(problem.message + '（' + diagnostic + '）'))
+        } else {
+          report(problem instanceof Error && problem.name === 'NotAllowedError'
+            ? new Error('麦克风权限被拒绝，请允许本机页面使用麦克风')
+            : problem)
+        }
+      }
     }
   }, [live, online, release, report, voiceBusy, voiceRecording, voiceStatus.available])
 
