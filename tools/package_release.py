@@ -15,6 +15,8 @@ PATTERNS = [
     ".gitignore", ".gitattributes", "README.md", "THIRD_PARTY.md", "requirements.txt", "pytest.ini",
     "start_microduck.cmd", "stop_microduck.cmd", "start_microduck.ps1", "stop_microduck.ps1",
     "tools/package_release.py", "tools/verify_offline_stack.py",
+    "tools/setup_voice_model.py",
+    "assets/voice/README.md", "assets/voice/commands.zh-CN.json", "assets/voice/board-protocol.md",
     "assets/scripts/*.py", "assets/studio_3d/robot_tree.json",
     "assets/policies/v11/*.onnx", "assets/policies/v11/manifest.json",
     "assets/vendor/bam/LICENSE", "assets/vendor/bam/README.md", "assets/vendor/bam/pyproject.toml",

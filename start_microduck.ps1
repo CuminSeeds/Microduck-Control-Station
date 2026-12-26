@@ -108,13 +108,16 @@ if ($LASTEXITCODE -ne 0) { throw "需要 Python 3.12，请使用 -PythonPath 指
 
 if (-not $NoInstall) {
     try {
-        & $python -c "import mujoco, onnxruntime, fastapi, uvicorn, colorama, websockets, pydantic; assert hasattr(mujoco,'MjSpec') and hasattr(pydantic.BaseModel,'model_dump')" 2>$null
+        & $python -c "import mujoco, onnxruntime, fastapi, uvicorn, colorama, websockets, pydantic, sherpa_onnx; assert hasattr(mujoco,'MjSpec') and hasattr(pydantic.BaseModel,'model_dump')" 2>$null
         if ($LASTEXITCODE -ne 0) { throw "missing dependencies" }
     } catch {
         Write-Step "正在安装 Python 依赖"
         & $python -m pip install -r (Join-Path $Root "requirements.txt")
         if ($LASTEXITCODE -ne 0) { throw "Python 依赖安装失败" }
     }
+    Write-Step "检查离线中文语音模型"
+    & $python (Join-Path $Root "tools\setup_voice_model.py")
+    if ($LASTEXITCODE -ne 0) { Write-Step "语音模型暂不可用，上位机和模拟器仍会启动；联网后可再次运行此脚本安装" }
 }
 
 $frontend = Join-Path $Root "microduck_studio\frontend"

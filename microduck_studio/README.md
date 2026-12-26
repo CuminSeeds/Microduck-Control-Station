@@ -17,6 +17,24 @@ Choose **离线回放** and select a saved file to replay the same 3D motion wit
 or a robot connection. The diagnostics panel also shows battery and motor placeholders,
 control-loop rate, and simulator real-time factor.
 
+## Voice control
+
+The Drive page has a **语音指令** button. Press it, speak one short command, then press **结束并识别**.
+Recognition runs locally on the Windows computer. Audio is kept in memory, sent only to the local
+gateway after recording ends, and discarded after recognition. Install the offline model with
+`python tools/setup_voice_model.py` if the launcher did not install it.
+
+The first command set includes **停止**, **站起来**, **坐下**, **向前走**, **向后走**, **向左转**,
+**向右转**, **鸣叫**, and a set of short expressions. Other phrases are rejected. The station must
+be unlocked for movement and ordinary actions. **停止** remains available while locked. Movement
+commands use short, bounded pulses and the existing velocity safety gate.
+
+The gateway also relays `robot.voice.event` notifications as `voice_event` updates to every open
+station page. The live 50 Hz `robot.state` feed remains the source of the model's actual pose and
+motion, so an onboard voice command is visible along with the resulting robot state. The board-side
+recognizer and event publisher need to be added to the robotd fork before microphone commands can
+run on a physical Microduck. The upstream robot repository is not modified by this MCS change.
+
 Run the offline regression after starting the local stack.
 
 ```powershell

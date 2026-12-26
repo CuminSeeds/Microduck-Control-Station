@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import array
+import asyncio
+import io
+import wave
+
+import pytest
+
+from studio_backend.main import Gateway
+from studio_backend.recorder import SessionRecorder
+from studio_backend.voice import OfflineRecognizer, VoiceCommands
+
+
+def make_wav(seconds: float = 0.3, sample_rate: int = 16_000, channels: int = 1) -> bytes:
+    samples = array.array("h", [0] * int(seconds * sample_rate * channels))
+    stream = io.BytesIO()
+    with wave.open(stream, "wb") as output:
+        output.setnchannels(channels)
+        output.setsampwidth(2)
+        output.setframerate(sample_rate)
+        output.writeframes(samples.tobytes())
+    return stream.getvalue()
+
+
+def test_supported_voice_commands_are_bounded_and_explicit():
+    commands = VoiceCommands()
+    assert commands.parse("小鸭小鸭，停下！", None) == {
+        "name": "stop", "type": "rpc", "method": "robot.stop", "params": {},
+    }
+    assert commands.parse("站起来", {"seated": True})["params"] == {"skill": "sit_toggle"}
+    assert commands.parse("坐下", {"seated": True})["type"] == "noop"
+    movement = commands.parse("向前走", None)
+    assert movement["type"] == "move"
+    assert movement["duration_ms"] == 400
+    assert 0 < movement["params"]["vx"] <= 0.12
+    assert commands.parse("左踢", None) is None
+    assert commands.parse("重启电机", None) is None
+    assert commands.parse("随便做点什么", None) is None
+
+
+@pytest.mark.parametrize("payload", [b"", b"not a wav", make_wav(0.1), make_wav(0.3, 8_000), make_wav(0.3, channels=2)])
+def test_wav_input_validation(payload):
+    recognizer = OfflineRecognizer()
+    with pytest.raises(ValueError):
+        recognizer.recognize_wav(payload)
+
+
+def test_gateway_executes_host_voice_through_existing_operator_gate(tmp_path):
+    class Client:
+        def __init__(self):
+            self.messages = []
+
+        async def send_json(self, message):
+            self.messages.append(message)
+
+    class Transport:
+        connected = True
+
+        def __init__(self):
+            self.commands = []
+
+        async def notify(self, method, params=None):
+            self.commands.append((method, params))
+
+        async def request(self, method, params=None):
+            self.commands.append((method, params))
+            return {"accepted": True}
+
+    class Recognizer:
+        def recognize_wav(self, _payload):
+            return {"text": "站起来", "elapsed_ms": 12}
+
+    async def run():
+        gateway = Gateway()
+        gateway.recorder = SessionRecorder(tmp_path)
+        gateway.transport = Transport()
+        gateway.operator = Client()
+        gateway.clients.add(gateway.operator)
+        gateway.armed = True
+        gateway.safety.set_armed(True)
+        gateway.latest_state = {"seated": True}
+        gateway.voice = Recognizer()
+        result = await gateway.execute_voice(b"in-memory wav")
+        assert result["status"] == "accepted"
+        assert gateway.transport.commands == [
+            ("robot.do", {"skill": "sit_toggle"}),
+        ]
+        assert [m["status"] for m in gateway.operator.messages if m.get("type") == "voice_event"] == [
+            "recognized", "accepted",
+        ]
+
+    asyncio.run(run())
+
+
+def test_recognition_cannot_execute_after_control_session_changes(tmp_path):
+    class Client:
+        async def send_json(self, _message):
+            pass
+
+    class Transport:
+        connected = True
+
+        def __init__(self):
+            self.commands = []
+
+        async def notify(self, method, params=None):
+            self.commands.append((method, params))
+
+        async def request(self, method, params=None):
+            self.commands.append((method, params))
+            return {"accepted": True}
+
+    async def run():
+        gateway = Gateway()
+        gateway.recorder = SessionRecorder(tmp_path)
+        gateway.transport = Transport()
+        gateway.operator = Client()
+        gateway.armed = True
+        gateway.safety.set_armed(True)
+        gateway.control_epoch = 5
+
+        class Recognizer:
+            def recognize_wav(self, _payload):
+                gateway.control_epoch += 1
+                return {"text": "向前走", "elapsed_ms": 1}
+
+        gateway.voice = Recognizer()
+        result = await gateway.execute_voice(b"in-memory wav")
+        assert result["status"] == "refused"
+        assert "状态发生变化" in result["reason"]
+        assert gateway.transport.commands == []
+
+    asyncio.run(run())
+
+
+def test_voice_walk_is_a_short_safety_limited_pulse(tmp_path):
+    class Client:
+        async def send_json(self, _message):
+            pass
+
+    class Transport:
+        connected = True
+
+        def __init__(self):
+            self.commands = []
+
+        async def notify(self, method, params=None):
+            self.commands.append((method, params))
+
+        async def request(self, method, params=None):
+            self.commands.append((method, params))
+            return {"accepted": True}
+
+    class Recognizer:
+        def recognize_wav(self, _payload):
+            return {"text": "向前走", "elapsed_ms": 1}
+
+    async def run():
+        gateway = Gateway()
+        gateway.recorder = SessionRecorder(tmp_path)
+        gateway.transport = Transport()
+        gateway.operator = Client()
+        gateway.armed = True
+        gateway.safety.set_armed(True)
+        gateway.voice = Recognizer()
+        result = await gateway.execute_voice(b"in-memory wav")
+        assert result["status"] == "started"
+        task = gateway.voice_motion_task
+        assert task is not None
+        await task
+        moves = [params for method, params in gateway.transport.commands if method == "robot.move"]
+        assert moves[0] == {"vx": 0.12, "vy": 0.0, "vyaw": 0.0}
+        assert moves[-1] == {"vx": 0, "vy": 0, "vyaw": 0}
+        assert len(moves) >= 3
+
+    asyncio.run(run())
+
+
+def test_onboard_voice_events_are_relayed_to_station_clients(tmp_path):
+    class Client:
+        def __init__(self):
+            self.messages = []
+
+        async def send_json(self, message):
+            self.messages.append(message)
+
+    async def run():
+        gateway = Gateway()
+        gateway.recorder = SessionRecorder(tmp_path)
+        first, second = Client(), Client()
+        gateway.clients.update((first, second))
+        await gateway.on_voice_event({
+            "request_id": "board-1", "text": "向前走", "intent": "forward",
+            "status": "accepted", "ts_ms": 500,
+        })
+        for client in (first, second):
+            assert client.messages == [{
+                "type": "voice_event", "source": "robot_voice", "request_id": "board-1",
+                "text": "向前走", "intent": "forward", "status": "accepted", "reason": "", "ts_ms": 500,
+            }]
+
+    asyncio.run(run())

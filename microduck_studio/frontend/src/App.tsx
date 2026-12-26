@@ -3,7 +3,7 @@ import {
   Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BatteryMedium, Box, Cable, Check, ChevronDown,
   ChevronUp, CirclePower, Cpu, FlaskConical,
   Focus, Gamepad2, Gauge, Grid2x2, History, Keyboard, Layers, LocateFixed, LockKeyhole, LockKeyholeOpen,
-  Maximize, Minimize, Mouse, Orbit, OctagonPause, Pause, Play, Plug, RefreshCcw,
+  Maximize, Minimize, Mic, Mouse, Orbit, OctagonPause, Pause, Play, Plug, RefreshCcw,
   RotateCcw, RotateCw, ScrollText, Smile, Square, Undo2, Unplug, X, type LucideIcon,
 } from 'lucide-react'
 import { Scene, type ViewMode } from './Scene'
@@ -174,6 +174,32 @@ function Drive({ s }: { s: Station }) {
           <Icon/><kbd>{key}</kbd>
         </button>)}
       </div>
+      <div className="voice-control">
+        <button className={'voice-button' + (s.voiceRecording ? ' listening' : '')}
+          disabled={!s.live || !s.voiceStatus.available || s.voiceBusy}
+          onClick={() => s.voiceRecording ? void s.stopVoice() : void s.startVoice()}
+          aria-label={s.voiceRecording ? '结束录音并识别' : '开始语音指令'}>
+          <Mic/>{s.voiceRecording ? '结束并识别' : s.voiceBusy ? '本地识别中' : '语音指令'}
+        </button>
+        <div className="voice-meter" aria-hidden="true">
+          {Array.from({ length: 15 }, (_, index) => <i key={index} style={{
+            transform: 'scaleY(' + Math.max(.12, Math.min(1, s.voiceLevel * 12 * ((index % 3 + 1) / 2))) + ')',
+          }}/>)}
+        </div>
+        <div className="voice-result" aria-live="polite">
+          {!s.voiceStatus.available
+            ? <span>语音模型未就绪，运行 tools\setup_voice_model.py</span>
+            : s.voiceRecording
+              ? <span>正在听，最长 8 秒。再次点击结束。</span>
+              : s.voiceBusy
+                ? <span>正在本机离线识别…</span>
+              : s.voiceEvent?.text
+                ? <><b>{s.voiceEvent.source === 'robot_voice' ? '板端语音' : '上位机语音'}</b>
+                  <span>“{s.voiceEvent.text}”</span><em>{voiceStatusLabel(s.voiceEvent.status)}</em>
+                  {s.voiceEvent.reason && <small>{s.voiceEvent.reason}</small>}</>
+                : <span>试试「向前走」「站起来」「坐下」「鸣叫」。动作需解锁，停止指令可随时使用。</span>}
+        </div>
+      </div>
     </section>
     <section className="skills">
       <div className="section-title"><h2>快捷动作</h2>
@@ -197,6 +223,13 @@ function Drive({ s }: { s: Station }) {
       </div>
     </section>
   </>
+}
+
+function voiceStatusLabel(status?: string) {
+  return ({
+    listening: '聆听中', recognized: '已识别', accepted: '已接受', started: '执行中',
+    completed: '已完成', refused: '未执行', unrecognized: '未识别',
+  } as Record<string, string>)[status ?? ''] ?? ''
 }
 
 const controls = [

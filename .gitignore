@@ -12,6 +12,7 @@ recordings/
 .env.*
 *.log
 /release/
+/assets/voice/models/
 /项目记录/
 /microduck_yocto/
 /radxa-zero3-guide.md

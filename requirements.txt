@@ -6,3 +6,4 @@ fastapi>=0.115
 pydantic>=2.8
 uvicorn[standard]>=0.30
 websockets>=13
+sherpa-onnx>=2.0.4,<2.1

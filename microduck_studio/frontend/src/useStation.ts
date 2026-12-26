@@ -2,8 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { skills } from './SkillIcon'
 import { emotions, EmotionAudio } from './emotions'
 import { normalizeRobotState, type Diagnostics, type RobotState, type TargetMode } from './telemetry'
+import { VoiceCapture } from './voiceCapture'
 
 type Recording = { name: string; size: number; modified: number }
+type VoiceStatus = { available: boolean; runtime?: string | null; model?: string; missing?: string[]; sample_rate?: number; max_seconds?: number }
+type VoiceEvent = { request_id?: string; source?: string; text?: string; intent?: string; status?: string; reason?: string; ts_ms?: number | null }
 export const limits = {
   slow: [0.2, 0.15, 0.5],
   normal: [0.3, 0.25, 0.8],
@@ -39,6 +42,26 @@ export function useStation() {
   const [replayName, setReplayName] = useState('')
   const [speed, setSpeed] = useState(1)
   const [recording, setRecording] = useState(false)
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>({ available: false })
+  const [voiceRecording, setVoiceRecording] = useState(false)
+  const [voiceBusy, setVoiceBusy] = useState(false)
+  const [voiceLevel, setVoiceLevel] = useState(0)
+  const [voiceEvent, setVoiceEvent] = useState<VoiceEvent | null>(null)
+  const voiceCapture = useRef<VoiceCapture | null>(null)
+  const voiceFinish = useRef<() => void>(() => {})
+  const voiceRequest = useRef<AbortController | null>(null)
+
+  const cancelVoice = useCallback(() => {
+    const capture = voiceCapture.current
+    voiceCapture.current = null
+    voiceFinish.current = () => {}
+    voiceRequest.current?.abort()
+    voiceRequest.current = null
+    setVoiceRecording(false)
+    setVoiceBusy(false)
+    setVoiceLevel(0)
+    if (capture) void capture.cancel()
+  }, [])
   const [pressed, setPressed] = useState<string[]>([])
   const [chirping, setChirping] = useState(false)
   const chirp = useRef<HTMLAudioElement | null>(null)
@@ -122,7 +145,7 @@ export function useStation() {
         if (message.type === 'session') {
           setConnected(Boolean(message.connected))
           setArmed(Boolean(message.armed))
-          if (!message.armed) { clear(); emotionAudio.stop() }
+          if (!message.armed) { cancelVoice(); clear(); emotionAudio.stop() }
           if (message.speed_gear in limits) setGear(message.speed_gear)
           if (message.target?.target_type) setTarget(message.target.target_type)
           if (message.target?.recording) setReplayName(message.target.recording)
@@ -143,6 +166,12 @@ export function useStation() {
           else if (message.method === 'robot.do' || message.method === 'robot.sound') log(message.method + ' 已接收')
           else log(message.method + ' 已执行')
         }
+        if (message.type === 'voice_event') {
+          setVoiceEvent(message)
+          if (message.status === 'refused' || message.status === 'unrecognized') {
+            if (message.reason) log('语音指令：' + message.reason)
+          }
+        }
         if (message.type === 'recording') {
           setRecording(message.active)
           if (!message.active) void refreshRecordings()
@@ -151,6 +180,7 @@ export function useStation() {
       ws.onclose = () => {
         if (closed) return
         clear()
+        cancelVoice()
         emotionAudio.stop()
         setOnline(false); setConnected(false); setArmed(false)
         setRecording(false); setState(null); setDiagnostics({})
@@ -170,7 +200,7 @@ export function useStation() {
       emotionAudio.stop()
       socket.current?.close()
     }
-  }, [clear, emotionAudio, log, refreshRecordings, report])
+  }, [cancelVoice, clear, emotionAudio, log, refreshRecordings, report])
 
   useEffect(() => {
     let cancelled = false
@@ -188,6 +218,69 @@ export function useStation() {
     const timer = window.setInterval(() => { if (online) void update() }, 2000)
     return () => { cancelled = true; window.clearInterval(timer) }
   }, [online, connected, target])
+
+  useEffect(() => {
+    if (!online) return
+    let cancelled = false
+    fetch('/api/voice/status').then(response => response.ok ? response.json() : null)
+      .then(value => { if (!cancelled && value) setVoiceStatus(value) })
+      .catch(() => { if (!cancelled) setVoiceStatus({ available: false }) })
+    return () => { cancelled = true }
+  }, [online])
+
+  const stopVoice = useCallback(async () => {
+    const capture = voiceCapture.current
+    if (!capture || !voiceRecording) return
+    voiceCapture.current = null
+    voiceFinish.current = () => {}
+    setVoiceRecording(false); setVoiceBusy(true); setVoiceLevel(0)
+    const controller = new AbortController()
+    voiceRequest.current = controller
+    try {
+      const audio = await capture.stop()
+      const response = await fetch('/api/voice/recognize', {
+        method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: audio, signal: controller.signal,
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || response.statusText)
+      if (voiceRequest.current !== controller) return
+      setVoiceEvent({ ...data, source: 'host_voice' })
+      if (data.status === 'refused' && data.reason) log('语音指令：' + data.reason)
+    } catch (problem) {
+      if (voiceRequest.current === controller && !controller.signal.aborted) report(problem)
+    } finally {
+      if (voiceRequest.current === controller) {
+        voiceRequest.current = null
+        setVoiceBusy(false)
+      }
+    }
+  }, [log, report, voiceRecording])
+
+  voiceFinish.current = () => { void stopVoice() }
+  const startVoice = useCallback(async () => {
+    if (!live || !online || !voiceStatus.available || voiceCapture.current || voiceRecording || voiceBusy) return
+    if (inputs.current.size) release()
+    const capture = new VoiceCapture()
+    voiceCapture.current = capture
+    try {
+      await capture.start(level => setVoiceLevel(level), () => window.setTimeout(() => voiceFinish.current(), 0))
+      if (voiceCapture.current !== capture) return
+      setVoiceRecording(true)
+      setVoiceEvent({ source: 'host_voice', status: 'listening', text: '' })
+    } catch (problem) {
+      const cancelled = voiceCapture.current !== capture
+      if (!cancelled) voiceCapture.current = null
+      await capture.cancel()
+      if (!cancelled) report(problem instanceof Error && problem.name === 'NotAllowedError'
+        ? new Error('麦克风权限被拒绝，请允许本机页面使用麦克风')
+        : problem)
+    }
+  }, [live, online, release, report, voiceBusy, voiceRecording, voiceStatus.available])
+
+  useEffect(() => () => {
+    void voiceCapture.current?.cancel()
+    voiceRequest.current?.abort()
+  }, [])
 
   const connect = async (mode: TargetMode = target) => {
     if (busy || !online) return
@@ -210,6 +303,7 @@ export function useStation() {
     } catch (e) { report(e) } finally { setBusy(false) }
   }
   const disconnect = async () => {
+    cancelVoice()
     if (canDrive) release()
     setBusy(true)
     try {
@@ -371,5 +465,6 @@ export function useStation() {
   return { feed, state, target, setTarget, connected, online, busy, armed, live, canDrive, gear, events, error, setError,
     clear,
     diagnostics, recordings, replayName, setReplayName, speed, setSpeed, recording, pressed, refreshRecordings, connect,
+    voiceStatus, voiceRecording, voiceBusy, voiceLevel, voiceEvent, startVoice, stopVoice,
     disconnect, toggleRecording, selectGear, rpc, stop, toggleArm, skill, chirping, press, pose, adjust }
 }

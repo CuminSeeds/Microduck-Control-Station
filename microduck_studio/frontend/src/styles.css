@@ -188,6 +188,24 @@ nav button[aria-pressed=true] svg { stroke-width: 2.4; }
 .direction-pad kbd { font-size: 16px; font-weight: 900; }
 .direction-pad button:is(:first-child, :nth-child(3)) { background: #f6f5f0; }
 .direction-pad button:disabled, .commands button:disabled { color: #73746e; }
+.voice-control {
+  display: grid; grid-template-columns: auto 76px minmax(0, 1fr); align-items: center; gap: 12px;
+  margin-top: 12px; padding: 10px 12px; border: 1px solid #e4e1d8; border-radius: 12px;
+  background: #faf9f5;
+}
+.voice-button {
+  height: 37px; padding: 0 13px; border: 1px solid #e3aa40; border-radius: 9px;
+  color: #44320c; background: #ffe8b7; font-size: 12px;
+}
+.voice-button:disabled { color: #77766f; background: #efeee9; border-color: #deddd6; }
+.voice-button.listening { background: #ffcf76; box-shadow: 0 0 0 3px #ffb63633; }
+.voice-meter { height: 22px; display: flex; align-items: center; justify-content: center; gap: 3px; }
+.voice-meter i { width: 3px; height: 16px; border-radius: 3px; background: #e39b26; transition: transform .08s; }
+.voice-result { min-width: 0; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12px; }
+.voice-result > span { color: #6b6a63; }
+.voice-result b { color: #76736b; font-size: 10px; }
+.voice-result em { color: #18704e; font-style: normal; font-size: 11px; font-weight: 800; }
+.voice-result small { width: 100%; color: #ad572c; font-size: 11px; }
 .skill-grid button {
   flex-direction: column; position: relative; gap: 3px; padding: 7px 0; height: clamp(80px, 11.6vh, 124px);
   font-size: 13px; background: #faf9f5; border-radius: 12px; border: 1px solid #e9e7df;
@@ -333,6 +351,10 @@ dialog::backdrop { background: #25251e4a; backdrop-filter: blur(2px); }
   aside { border-left: 0; border-top: 1px solid var(--line); flex: 1; }
   .panel { overflow: visible; padding: 0 20px; }
   .direction-pad button { min-height: 46px; }
+  .voice-control { grid-template-columns: auto 52px minmax(0,1fr); gap: 8px; padding: 8px; }
+  .voice-button { padding: 0 8px; }
+  .voice-meter { gap: 2px; }
+  .voice-meter i { width: 2px; }
   .skill-grid button { min-height: 92px; }
   footer { padding: 6px 12px; flex-wrap: wrap; gap: 4px; justify-content: space-between; }
   .stats { width: 100%; flex-wrap: wrap; gap: 6px; justify-content: space-between; font-size: 11px; }

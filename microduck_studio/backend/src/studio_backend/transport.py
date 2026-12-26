@@ -9,6 +9,7 @@ from typing import Any
 
 Lane = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 StateCallback = Callable[[dict[str, Any]], Awaitable[None]]
+VoiceCallback = Callable[[dict[str, Any]], Awaitable[None]]
 HELLO = {"api_version": 79, "client": "microduck-control-station"}
 
 
@@ -16,11 +17,13 @@ class RobotTransport:
     """One NDJSON connection for telemetry, another for commands."""
 
     def __init__(self, host: str, port: int, on_state: StateCallback | None = None,
-                 on_lost: Callable[[RobotTransport], Awaitable[None]] | None = None):
+                 on_lost: Callable[[RobotTransport], Awaitable[None]] | None = None,
+                 on_voice_event: VoiceCallback | None = None):
         self.host = host
         self.port = port
         self.on_state = on_state
         self.on_lost = on_lost
+        self.on_voice_event = on_voice_event
         self.telemetry: Lane | None = None
         self.command: Lane | None = None
         self._command_lock = asyncio.Lock()
@@ -110,6 +113,8 @@ class RobotTransport:
                     raise ConnectionError("指令连接已关闭")
                 if message.get("method") == "robot.state" and self.on_state:
                     await self.on_state(message.get("params", {}))
+                elif message.get("method") == "robot.voice.event" and self.on_voice_event:
+                    await self.on_voice_event(message.get("params", {}))
         except asyncio.CancelledError:
             return
         except Exception:
