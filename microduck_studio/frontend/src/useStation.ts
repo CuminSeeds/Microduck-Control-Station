@@ -8,18 +8,30 @@ type Recording = { name: string; size: number; modified: number }
 type VoiceStatus = { available: boolean; runtime?: string | null; model?: string; missing?: string[]; sample_rate?: number; max_seconds?: number }
 type VoiceEvent = { request_id?: string; source?: string; text?: string; intent?: string; status?: string; reason?: string; ts_ms?: number | null }
 
+async function within<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
+  let timer = 0
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<undefined>(resolve => { timer = window.setTimeout(() => resolve(undefined), timeoutMs) }),
+    ])
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
 async function microphoneDiagnostic() {
   const details = [window.isSecureContext ? '安全页面' : '非安全页面']
   try {
-    const permission = await navigator.permissions.query({ name: 'microphone' as PermissionName })
-    details.push('浏览器权限 ' + permission.state)
+    const permission = await within(navigator.permissions.query({ name: 'microphone' as PermissionName }), 1200)
+    details.push(permission ? '浏览器权限 ' + permission.state : '浏览器权限查询超时')
   } catch {
     details.push('浏览器未提供权限状态')
   }
   try {
-    const devices = await navigator.mediaDevices.enumerateDevices()
-    const count = devices.filter(device => device.kind === 'audioinput').length
-    details.push('检测到 ' + count + ' 个输入设备')
+    const devices = await within(navigator.mediaDevices.enumerateDevices(), 1200)
+    if (!devices) details.push('输入设备查询超时')
+    else details.push('检测到 ' + devices.filter(device => device.kind === 'audioinput').length + ' 个输入设备')
   } catch {
     details.push('无法枚举输入设备')
   }
@@ -311,6 +323,9 @@ export function useStation() {
       await capture.cancel()
       if (!cancelled) {
         if (problem instanceof Error && problem.message.includes('等待麦克风超时')) {
+          const initial = new Error(problem.message + '（正在检查浏览器权限和输入设备）')
+          setVoiceProblem(initial.message)
+          report(initial)
           const diagnostic = await microphoneDiagnostic()
           const failure = new Error(problem.message + '（' + diagnostic + '）')
           setVoiceProblem(failure.message)
