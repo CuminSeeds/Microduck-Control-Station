@@ -66,6 +66,7 @@ export function useStation() {
   const [voiceRecording, setVoiceRecording] = useState(false)
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [voiceLevel, setVoiceLevel] = useState(0)
+  const [voiceProblem, setVoiceProblem] = useState('')
   const [voiceEvent, setVoiceEvent] = useState<VoiceEvent | null>(null)
   const voiceCapture = useRef<VoiceCapture | null>(null)
   const voiceFinish = useRef<() => void>(() => {})
@@ -265,10 +266,14 @@ export function useStation() {
       const data = await response.json()
       if (!response.ok) throw new Error(data.detail || response.statusText)
       if (voiceRequest.current !== controller) return
+      setVoiceProblem('')
       setVoiceEvent({ ...data, source: 'host_voice' })
       if (data.status === 'refused' && data.reason) log('语音指令：' + data.reason)
     } catch (problem) {
-      if (voiceRequest.current === controller && !controller.signal.aborted) report(problem)
+      if (voiceRequest.current === controller && !controller.signal.aborted) {
+        setVoiceProblem(problem instanceof Error ? problem.message : String(problem))
+        report(problem)
+      }
     } finally {
       if (voiceRequest.current === controller) {
         voiceRequest.current = null
@@ -281,12 +286,15 @@ export function useStation() {
   const startVoice = useCallback(async () => {
     if (!live || !online || !voiceStatus.available || voiceCapture.current || voiceRecording || voiceBusy) return
     if (!navigator.mediaDevices?.getUserMedia) {
-      report(new Error('当前页面无法访问麦克风，请使用 Edge 或 Chrome 打开本机上位机'))
+      const problem = new Error('当前页面无法访问麦克风，请使用 Edge 或 Chrome 打开本机上位机')
+      setVoiceProblem(problem.message)
+      report(problem)
       return
     }
     if (inputs.current.size) release()
     const capture = new VoiceCapture()
     voiceCapture.current = capture
+    setVoiceProblem('')
     setVoiceStarting(true)
     try {
       await capture.start(level => setVoiceLevel(level), () => window.setTimeout(() => voiceFinish.current(), 0))
@@ -304,11 +312,15 @@ export function useStation() {
       if (!cancelled) {
         if (problem instanceof Error && problem.message.includes('等待麦克风超时')) {
           const diagnostic = await microphoneDiagnostic()
-          report(new Error(problem.message + '（' + diagnostic + '）'))
+          const failure = new Error(problem.message + '（' + diagnostic + '）')
+          setVoiceProblem(failure.message)
+          report(failure)
         } else {
-          report(problem instanceof Error && problem.name === 'NotAllowedError'
+          const failure = problem instanceof Error && problem.name === 'NotAllowedError'
             ? new Error('麦克风权限被拒绝，请允许本机页面使用麦克风')
-            : problem)
+            : problem instanceof Error ? problem : new Error(String(problem))
+          setVoiceProblem(failure.message)
+          report(failure)
         }
       }
     }
@@ -502,6 +514,6 @@ export function useStation() {
   return { feed, state, target, setTarget, connected, online, busy, armed, live, canDrive, gear, events, error, setError,
     clear,
     diagnostics, recordings, replayName, setReplayName, speed, setSpeed, recording, pressed, refreshRecordings, connect,
-    voiceStatus, voiceStarting, voiceRecording, voiceBusy, voiceLevel, voiceEvent, startVoice, stopVoice,
+    voiceStatus, voiceStarting, voiceRecording, voiceBusy, voiceLevel, voiceProblem, voiceEvent, startVoice, stopVoice,
     disconnect, toggleRecording, selectGear, rpc, stop, toggleArm, skill, chirping, press, pose, adjust }
 }

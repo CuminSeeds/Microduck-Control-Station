@@ -179,7 +179,7 @@ function Drive({ s }: { s: Station }) {
           disabled={!s.live || !s.voiceStatus.available || s.voiceStarting || s.voiceBusy}
           onClick={() => s.voiceRecording ? void s.stopVoice() : void s.startVoice()}
           aria-label={s.voiceRecording ? '结束录音并识别' : s.voiceStarting ? '等待麦克风权限' : '开始语音指令'}>
-          <Mic/>{s.voiceRecording ? '结束并识别' : s.voiceStarting ? '等待麦克风' : s.voiceBusy ? '本地识别中' : '语音指令'}
+          <Mic/>{s.voiceRecording ? '结束并识别' : s.voiceStarting ? '打开麦克风…' : s.voiceBusy ? '本地识别中' : s.voiceProblem ? '重试语音' : '语音指令'}
         </button>
         <div className="voice-meter" aria-hidden="true">
           {Array.from({ length: 15 }, (_, index) => <i key={index} style={{
@@ -195,6 +195,8 @@ function Drive({ s }: { s: Station }) {
                 ? <span>请允许浏览器使用麦克风；若没有弹窗，请检查地址栏的站点权限。</span>
               : s.voiceBusy
                 ? <span>正在本机离线识别…</span>
+              : s.voiceProblem
+                ? <span className="voice-error" role="alert">{s.voiceProblem}</span>
               : s.voiceEvent?.text
                 ? <><b>{s.voiceEvent.source === 'robot_voice' ? '板端语音' : '上位机语音'}</b>
                   <span>“{s.voiceEvent.text}”</span><em>{voiceStatusLabel(s.voiceEvent.status)}</em>
