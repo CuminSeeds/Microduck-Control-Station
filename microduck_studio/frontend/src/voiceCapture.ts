@@ -1,5 +1,6 @@
 const TARGET_RATE = 16_000
 const MAX_SECONDS = 8
+const START_TIMEOUT_MS = 12_000
 
 export class VoiceCapture {
   private stream?: MediaStream
@@ -14,18 +15,48 @@ export class VoiceCapture {
 
   async start(onLevel: (level: number) => void, onLimit: () => void) {
     this.cancelled = false
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const pendingStream = navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       video: false,
     })
+    let timeoutId = 0
+    try {
+      this.stream = await Promise.race([
+        pendingStream.then(stream => {
+          if (this.cancelled) stream.getTracks().forEach(track => track.stop())
+          return stream
+        }),
+        new Promise<MediaStream>((_, reject) => {
+          timeoutId = window.setTimeout(() => reject(new Error(
+            '等待麦克风超时。请检查系统麦克风是否被其他程序占用，再重新点击语音指令。',
+          )), START_TIMEOUT_MS)
+        }),
+      ])
+    } catch (error) {
+      void pendingStream.then(stream => stream.getTracks().forEach(track => track.stop())).catch(() => {})
+      throw error
+    } finally {
+      window.clearTimeout(timeoutId)
+    }
     if (this.cancelled) {
       this.stream.getTracks().forEach(track => track.stop())
       this.stream = undefined
       throw new DOMException('语音录音已取消', 'AbortError')
     }
     try {
-      this.context = new AudioContext({ sampleRate: TARGET_RATE })
-      await this.context.resume()
+      this.context = new AudioContext()
+      try {
+        await Promise.race([
+          this.context.resume(),
+          new Promise<void>((_, reject) => {
+            timeoutId = window.setTimeout(() => reject(new Error(
+              '浏览器未能启动音频设备。请刷新页面并检查系统麦克风输入设备。',
+            )), START_TIMEOUT_MS)
+          }),
+        ])
+      } finally {
+        window.clearTimeout(timeoutId)
+      }
       this.onLimit = onLimit
       this.startedAt = performance.now()
       const source = this.context.createMediaStreamSource(this.stream)
