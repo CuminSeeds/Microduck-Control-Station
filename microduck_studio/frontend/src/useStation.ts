@@ -43,6 +43,7 @@ export function useStation() {
   const [speed, setSpeed] = useState(1)
   const [recording, setRecording] = useState(false)
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>({ available: false })
+  const [voiceStarting, setVoiceStarting] = useState(false)
   const [voiceRecording, setVoiceRecording] = useState(false)
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [voiceLevel, setVoiceLevel] = useState(0)
@@ -58,6 +59,7 @@ export function useStation() {
     voiceRequest.current?.abort()
     voiceRequest.current = null
     setVoiceRecording(false)
+    setVoiceStarting(false)
     setVoiceBusy(false)
     setVoiceLevel(0)
     if (capture) void capture.cancel()
@@ -259,17 +261,26 @@ export function useStation() {
   voiceFinish.current = () => { void stopVoice() }
   const startVoice = useCallback(async () => {
     if (!live || !online || !voiceStatus.available || voiceCapture.current || voiceRecording || voiceBusy) return
+    if (!navigator.mediaDevices?.getUserMedia) {
+      report(new Error('当前页面无法访问麦克风，请使用 Edge 或 Chrome 打开本机上位机'))
+      return
+    }
     if (inputs.current.size) release()
     const capture = new VoiceCapture()
     voiceCapture.current = capture
+    setVoiceStarting(true)
     try {
       await capture.start(level => setVoiceLevel(level), () => window.setTimeout(() => voiceFinish.current(), 0))
       if (voiceCapture.current !== capture) return
+      setVoiceStarting(false)
       setVoiceRecording(true)
       setVoiceEvent({ source: 'host_voice', status: 'listening', text: '' })
     } catch (problem) {
       const cancelled = voiceCapture.current !== capture
-      if (!cancelled) voiceCapture.current = null
+      if (!cancelled) {
+        voiceCapture.current = null
+        setVoiceStarting(false)
+      }
       await capture.cancel()
       if (!cancelled) report(problem instanceof Error && problem.name === 'NotAllowedError'
         ? new Error('麦克风权限被拒绝，请允许本机页面使用麦克风')
@@ -465,6 +476,6 @@ export function useStation() {
   return { feed, state, target, setTarget, connected, online, busy, armed, live, canDrive, gear, events, error, setError,
     clear,
     diagnostics, recordings, replayName, setReplayName, speed, setSpeed, recording, pressed, refreshRecordings, connect,
-    voiceStatus, voiceRecording, voiceBusy, voiceLevel, voiceEvent, startVoice, stopVoice,
+    voiceStatus, voiceStarting, voiceRecording, voiceBusy, voiceLevel, voiceEvent, startVoice, stopVoice,
     disconnect, toggleRecording, selectGear, rpc, stop, toggleArm, skill, chirping, press, pose, adjust }
 }
