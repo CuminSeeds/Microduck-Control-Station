@@ -120,6 +120,28 @@ def test_recording_and_replay(tmp_path):
     asyncio.run(run())
 
 
+def test_recorder_avoids_name_collision_when_clock_repeats(tmp_path, monkeypatch):
+    import studio_backend.recorder as recorder_module
+
+    class FrozenInstant:
+        def strftime(self, _format):
+            return "20261228T080000.000000Z"
+
+    class FrozenClock:
+        @staticmethod
+        def now(_timezone):
+            return FrozenInstant()
+
+    monkeypatch.setattr(recorder_module, "datetime", FrozenClock)
+    recorder = SessionRecorder(tmp_path)
+    first = recorder.start()
+    recorder.stop()
+    second = recorder.start()
+    recorder.stop()
+    assert first != second
+    assert first.exists() and second.exists()
+
+
 def test_watchdog():
     async def run():
         halted = asyncio.Event()

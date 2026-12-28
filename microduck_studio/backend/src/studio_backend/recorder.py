@@ -22,9 +22,18 @@ class SessionRecorder:
         if self._file is not None and self.path is not None:
             return self.path
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-        self.path = self.directory / f"session-{stamp}.jsonl"
-        self._file = self.path.open("x", encoding="utf-8")
-        return self.path
+        suffix = 0
+        while True:
+            name = f"session-{stamp}.jsonl" if suffix == 0 else f"session-{stamp}-{suffix}.jsonl"
+            path = self.directory / name
+            try:
+                recording = path.open("x", encoding="utf-8")
+            except FileExistsError:
+                suffix += 1
+                continue
+            self.path = path
+            self._file = recording
+            return path
 
     def append(self, kind: str, data: Any) -> None:
         if self._file is None:

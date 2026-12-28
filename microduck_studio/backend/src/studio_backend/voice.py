@@ -183,6 +183,8 @@ class VoiceCommands:
             return {"name": intent, "type": "rpc", "method": "robot.do", "params": {"skill": "sit_toggle"}}
         if intent == "chirp":
             return {"name": intent, "type": "rpc", "method": "robot.sound", "params": {"tag": "chirp"}}
+        if intent in {"ground_pick", "roulade", "kick_left", "kick_right"}:
+            return {"name": intent, "type": "rpc", "method": "robot.do", "params": {"skill": intent}}
         emotions = {
             "emotion_yes": "yes", "emotion_no": "no", "emotion_curious": "curious",
             "emotion_mmh": "mmh", "emotion_laugh": "laugh", "emotion_excited": "excited",
@@ -191,12 +193,12 @@ class VoiceCommands:
         if intent in emotions:
             return {"name": intent, "type": "rpc", "method": "robot.do", "params": {"skill": emotions[intent]}}
         motion = {
-            "forward": (0.12, 0.0, 0.0),
-            "backward": (-0.12, 0.0, 0.0),
-            "turn_left": (0.0, 0.0, 0.35),
-            "turn_right": (0.0, 0.0, -0.35),
+            "forward": (0.20, 0.0, 0.0),
+            "backward": (-0.20, 0.0, 0.0),
+            "turn_left": (0.0, 0.0, 0.50),
+            "turn_right": (0.0, 0.0, -0.50),
         }
         if intent in motion:
             vx, vy, vyaw = motion[intent]
-            return {"name": intent, "type": "move", "params": {"vx": vx, "vy": vy, "vyaw": vyaw}, "duration_ms": 400}
+            return {"name": intent, "type": "move", "params": {"vx": vx, "vy": vy, "vyaw": vyaw}, "duration_ms": 700}
         return None

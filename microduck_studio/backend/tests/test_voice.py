@@ -32,9 +32,8 @@ def test_supported_voice_commands_are_bounded_and_explicit():
     assert commands.parse("坐下", {"seated": True})["type"] == "noop"
     movement = commands.parse("向前走", None)
     assert movement["type"] == "move"
-    assert movement["duration_ms"] == 400
-    assert 0 < movement["params"]["vx"] <= 0.12
-    assert commands.parse("左踢", None) is None
+    assert movement["duration_ms"] == 700
+    assert 0 < movement["params"]["vx"] <= 0.20
     assert commands.parse("重启电机", None) is None
     assert commands.parse("随便做点什么", None) is None
 
@@ -51,6 +50,22 @@ def test_voice_commands_accept_common_aliases_and_polite_wrappers(phrase, intent
     result = VoiceCommands().parse(phrase, None)
     assert result is not None
     assert result["name"] == intent
+
+
+@pytest.mark.parametrize(("phrase", "skill"), [
+    ("前滚翻", "roulade"),
+    ("翻个跟头", "roulade"),
+    ("啄取", "ground_pick"),
+    ("捡起来", "ground_pick"),
+    ("左踢", "kick_left"),
+    ("左脚踢一下", "kick_left"),
+    ("右踢", "kick_right"),
+])
+def test_voice_commands_map_simulator_skills(phrase, skill):
+    result = VoiceCommands().parse(phrase, None)
+    assert result == {
+        "name": skill, "type": "rpc", "method": "robot.do", "params": {"skill": skill},
+    }
 
 
 @pytest.mark.parametrize("phrase", [
@@ -231,7 +246,7 @@ def test_voice_walk_is_a_short_safety_limited_pulse(tmp_path):
         assert task is not None
         await task
         moves = [params for method, params in gateway.transport.commands if method == "robot.move"]
-        assert moves[0] == {"vx": 0.12, "vy": 0.0, "vyaw": 0.0}
+        assert moves[0] == {"vx": 0.20, "vy": 0.0, "vyaw": 0.0}
         assert moves[-1] == {"vx": 0, "vy": 0, "vyaw": 0}
         assert len(moves) >= 3
 
