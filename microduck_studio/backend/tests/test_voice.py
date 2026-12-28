@@ -57,6 +57,7 @@ def test_voice_commands_accept_common_aliases_and_polite_wrappers(phrase, intent
     ("翻个跟头", "roulade"),
     ("啄取", "ground_pick"),
     ("卓取", "ground_pick"),
+    ("劫取", "ground_pick"),
     ("拾取", "ground_pick"),
     ("捡起来", "ground_pick"),
     ("左踢", "kick_left"),
