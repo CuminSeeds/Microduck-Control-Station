@@ -24,8 +24,11 @@ Recognition runs locally on the Windows computer. Audio is kept in memory, sent 
 gateway after recording ends, and discarded after recognition. Install the offline model with
 `python tools/setup_voice_model.py` if the launcher did not install it.
 
-The first command set includes **停止**, **站起来**, **坐下**, **向前走**, **向后走**, **向左转**,
-**向右转**, **鸣叫**, and a set of short expressions. Other phrases are rejected. The station must
+The command table includes common alternatives such as **向前** / **往前走**, **后退** / **向后走**,
+and **左转** / **向左转**. Polite wrappers such as **请你** and **帮我**, plus short endings such as
+**一下** or **吧**, are ignored. The recognized command still has to resolve to one table entry;
+negated, compound, or open-ended requests are rejected instead of partially executed. Matching uses
+only the small phrase table and string rules, independently of the speech model. The station must
 be unlocked for movement and ordinary actions. **停止** remains available while locked. Movement
 commands use short, bounded pulses and the existing velocity safety gate.
 
@@ -33,7 +36,10 @@ The gateway also relays `robot.voice.event` notifications as `voice_event` updat
 station page. The live 50 Hz `robot.state` feed remains the source of the model's actual pose and
 motion, so an onboard voice command is visible along with the resulting robot state. The board-side
 recognizer and event publisher need to be added to the robotd fork before microphone commands can
-run on a physical Microduck. The upstream robot repository is not modified by this MCS change.
+run on a physical Microduck. The upstream robot repository is not modified by this MCS change. The
+phrase matcher is small enough to port to the Radxa Zero 3W without an additional ML runtime; this
+does not by itself provide onboard speech recognition, which still needs a board-side implementation
+and hardware benchmark.
 
 Run the offline regression after starting the local stack.
 

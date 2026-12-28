@@ -39,6 +39,30 @@ def test_supported_voice_commands_are_bounded_and_explicit():
     assert commands.parse("随便做点什么", None) is None
 
 
+@pytest.mark.parametrize(("phrase", "intent"), [
+    ("向前", "forward"),
+    ("麻烦你往前走一下", "forward"),
+    ("小鸭小鸭，请你现在往后退一点", "backward"),
+    ("请帮我往左转一下", "turn_left"),
+    ("鸭鸭，叫一下", "chirp"),
+    ("别动吧", "stop"),
+])
+def test_voice_commands_accept_common_aliases_and_polite_wrappers(phrase, intent):
+    result = VoiceCommands().parse(phrase, None)
+    assert result is not None
+    assert result["name"] == intent
+
+
+@pytest.mark.parametrize("phrase", [
+    "不要向前走",
+    "别往后退",
+    "向前走然后右转",
+    "请你大概往前走到桌子旁边",
+])
+def test_voice_command_matching_rejects_negation_and_compound_or_open_ended_text(phrase):
+    assert VoiceCommands().parse(phrase, None) is None
+
+
 @pytest.mark.parametrize("payload", [b"", b"not a wav", make_wav(0.1), make_wav(0.3, 8_000), make_wav(0.3, channels=2)])
 def test_wav_input_validation(payload):
     recognizer = OfflineRecognizer()

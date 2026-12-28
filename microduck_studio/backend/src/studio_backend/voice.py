@@ -114,6 +114,19 @@ class OfflineRecognizer:
 
 
 class VoiceCommands:
+    # Keep command parsing deterministic and cheap enough to share with the
+    # Radxa runtime. Speech recognition is a separate component.
+    _wake_prefixes = ("小鸭小鸭", "小鸭子", "小鸭", "鸭鸭", "microduck")
+    _polite_prefixes = (
+        "我想让你", "我想请你", "麻烦你帮我", "请你帮我", "可以帮我", "麻烦你",
+        "请帮我", "请你", "帮我", "麻烦", "请", "我想", "现在", "能不能", "可不可以",
+    )
+    _polite_suffixes = (
+        "可以吗", "行不行", "好吗", "行吗", "谢谢", "一下下", "一会儿", "一会",
+        "一下", "一点", "吧", "呀", "啦",
+    )
+    _negations = ("不要", "别再", "别", "不许", "不准", "不用", "无需", "不能", "不想")
+
     def __init__(self, path: Path | None = None) -> None:
         if path is None:
             path = Path(__file__).resolve().parents[4] / "assets" / "voice" / "commands.zh-CN.json"
@@ -126,12 +139,38 @@ class VoiceCommands:
         }
 
     def parse(self, text: str, state: dict[str, Any] | None) -> dict[str, Any] | None:
-        normalized = re.sub(r"[\s，。！？、,.!?；;:：]+", "", text or "").strip()
-        for prefix in ("小鸭小鸭", "小鸭", "microduck"):
-            if normalized.lower().startswith(prefix.lower()):
+        normalized = re.sub(
+            r"[\s，。！？、,.!?；;:：…·\"'“”‘’（）()【】\[\]{}]+", "", text or "",
+        ).strip().lower()
+        for prefix in self._wake_prefixes:
+            if normalized.startswith(prefix):
                 normalized = normalized[len(prefix):]
                 break
+
+        # Exact aliases always win, including explicit commands such as “别动”.
         intent = self.phrases.get(normalized)
+        if not intent:
+            # Trim only known conversational wrappers. Unknown extra words and
+            # compound commands remain unmatched so they cannot trigger a
+            # partial, surprising action.
+            candidate = normalized
+            while candidate:
+                intent = self.phrases.get(candidate)
+                if intent:
+                    break
+                for prefix in self._polite_prefixes:
+                    if candidate.startswith(prefix):
+                        candidate = candidate[len(prefix):]
+                        break
+                else:
+                    for suffix in self._polite_suffixes:
+                        if candidate.endswith(suffix):
+                            candidate = candidate[:-len(suffix)]
+                            break
+                    else:
+                        break
+            if not intent and any(word in candidate for word in self._negations):
+                return None
         if intent == "stop":
             return {"name": intent, "type": "rpc", "method": "robot.stop", "params": {}}
         if not intent:
