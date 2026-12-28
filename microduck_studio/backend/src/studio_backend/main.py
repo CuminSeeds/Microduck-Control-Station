@@ -281,7 +281,9 @@ class Gateway:
         if not text:
             response.update(status="unrecognized", reason="没有识别到清楚的指令")
         elif action is None:
-            response.update(status="refused", reason="这句话不在语音指令表中")
+            reason = (f"只听清“{text}”，内容太短，未执行。请重说完整指令"
+                      if len(text) == 1 else "这句话不在语音指令表中")
+            response.update(status="refused", reason=reason)
         elif action["type"] == "rpc" and action["method"] == "robot.stop":
             if initial_transport is not self.transport or not initial_transport or not initial_transport.connected:
                 response.update(status="refused", reason="机器人未连接")

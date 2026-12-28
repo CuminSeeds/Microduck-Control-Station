@@ -56,6 +56,8 @@ def test_voice_commands_accept_common_aliases_and_polite_wrappers(phrase, intent
     ("前滚翻", "roulade"),
     ("翻个跟头", "roulade"),
     ("啄取", "ground_pick"),
+    ("卓取", "ground_pick"),
+    ("拾取", "ground_pick"),
     ("捡起来", "ground_pick"),
     ("左踢", "kick_left"),
     ("左脚踢一下", "kick_left"),
@@ -76,6 +78,26 @@ def test_voice_commands_map_simulator_skills(phrase, skill):
 ])
 def test_voice_command_matching_rejects_negation_and_compound_or_open_ended_text(phrase):
     assert VoiceCommands().parse(phrase, None) is None
+
+
+def test_single_ambiguous_asr_character_does_not_trigger_a_skill():
+    assert VoiceCommands().parse("卢", None) is None
+
+
+def test_gateway_explains_when_asr_only_hears_one_character():
+    class Recognizer:
+        def recognize_wav(self, _payload):
+            return {"text": "卢", "elapsed_ms": 8}
+
+    async def run():
+        gateway = Gateway()
+        gateway.voice = Recognizer()
+        result = await gateway.execute_voice(b"in-memory wav")
+        assert result["status"] == "refused"
+        assert "只听清“卢”" in result["reason"]
+        assert "未执行" in result["reason"]
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("payload", [b"", b"not a wav", make_wav(0.1), make_wav(0.3, 8_000), make_wav(0.3, channels=2)])

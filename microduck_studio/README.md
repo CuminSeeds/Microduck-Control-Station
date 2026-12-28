@@ -29,7 +29,8 @@ and **左转** / **向左转**. Polite wrappers such as **请你** and **帮我*
 **一下** or **吧**, are ignored. The recognized command still has to resolve to one table entry;
 negated, compound, or open-ended requests are rejected instead of partially executed. Matching uses
 only the small phrase table and string rules, independently of the speech model. **前滚翻**, **啄取**,
-**左踢**, and **右踢** map to the simulator's existing skills. The station must be unlocked for
+**拾取**, **左踢**, and **右踢** map to the simulator's existing skills. The same-sound ASR result
+**卓取** is accepted for **啄取**; a lone ambiguous syllable is rejected. The station must be unlocked for
 movement and ordinary actions. **停止** remains available while locked. Walking and turning use
 700 ms pulses, with speed capped by the selected safety gear.
 
