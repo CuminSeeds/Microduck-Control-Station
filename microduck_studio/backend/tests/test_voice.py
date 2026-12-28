@@ -158,6 +158,43 @@ def test_recognition_cannot_execute_after_control_session_changes(tmp_path):
     asyncio.run(run())
 
 
+def test_zero_velocity_heartbeats_do_not_invalidate_voice_but_real_motion_does():
+    class Client:
+        async def send_json(self, _message):
+            pass
+
+    class Transport:
+        connected = True
+
+        def __init__(self):
+            self.commands = []
+
+        async def notify(self, method, params=None):
+            self.commands.append((method, params))
+
+    async def run():
+        gateway = Gateway()
+        gateway.transport = Transport()
+        gateway.target = {"target_type": "sim"}
+        gateway.operator = Client()
+        gateway.armed = True
+        gateway.safety.set_armed(True)
+        epoch = gateway.control_epoch
+
+        for _ in range(50):
+            await gateway.handle_ws_message(
+                {"type": "move", "vx": 0, "vy": 0, "vyaw": 0}, gateway.operator,
+            )
+        assert gateway.control_epoch == epoch
+
+        await gateway.handle_ws_message(
+            {"type": "move", "vx": 0.1, "vy": 0, "vyaw": 0}, gateway.operator,
+        )
+        assert gateway.control_epoch == epoch + 1
+
+    asyncio.run(run())
+
+
 def test_voice_walk_is_a_short_safety_limited_pulse(tmp_path):
     class Client:
         async def send_json(self, _message):

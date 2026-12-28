@@ -303,7 +303,7 @@ export function useStation() {
       report(problem)
       return
     }
-    if (inputs.current.size) release()
+    if (canDrive) release()
     const capture = new VoiceCapture()
     voiceCapture.current = capture
     setVoiceProblem('')
@@ -339,7 +339,7 @@ export function useStation() {
         }
       }
     }
-  }, [live, online, release, report, voiceBusy, voiceRecording, voiceStatus.available])
+  }, [canDrive, live, online, release, report, voiceBusy, voiceRecording, voiceStatus.available])
 
   useEffect(() => () => {
     void voiceCapture.current?.cancel()
@@ -510,11 +510,12 @@ export function useStation() {
     window.addEventListener('blur', blur)
     document.addEventListener('visibilitychange', hide)
     const timer = window.setInterval(() => {
-      if (!canDrive) return
+      if (!canDrive || voiceStarting || voiceRecording || voiceBusy) return
       const k = new Set(inputs.current.values())
       const goal = [Number(k.has('W')) - Number(k.has('S')), Number(k.has('A')) - Number(k.has('D')), Number(k.has('Q')) - Number(k.has('E'))]
       velocity.current = velocity.current.map((v, i) => v + Math.max(-.035, Math.min(.035, goal[i] * limits[gear][i] - v)))
       const [vx, vy, vyaw] = velocity.current
+      if (!k.size && vx === 0 && vy === 0 && vyaw === 0) return
       send({ type: 'move', vx, vy, vyaw })
     }, 20)
     return () => {
@@ -524,7 +525,8 @@ export function useStation() {
       window.removeEventListener('blur', blur)
       document.removeEventListener('visibilitychange', hide)
     }
-  }, [adjust, armed, canDrive, live, gear, press, release, rpc, send, skill, stop, target])
+  }, [adjust, armed, canDrive, live, gear, press, release, rpc, send, skill, stop, target,
+    voiceStarting, voiceRecording, voiceBusy])
 
   return { feed, state, target, setTarget, connected, online, busy, armed, live, canDrive, gear, events, error, setError,
     clear,

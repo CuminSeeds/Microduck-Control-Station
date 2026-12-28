@@ -393,7 +393,8 @@ class Gateway:
             kind = method.split(".")[1]
             message = message.get("params", {})
         if self.operator is client and (
-            kind in {"move", "head", "pose", "mouth"}
+            (kind == "move" and any(message.get(axis, 0) for axis in ("vx", "vy", "vyaw")))
+            or kind in {"head", "pose", "mouth"}
             or (kind == "rpc" and (method.startswith("sim.") or (
                 method.startswith("robot.") and method not in {"robot.health", "robot.state", "robot.model"}
             )))
