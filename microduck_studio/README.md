@@ -24,15 +24,20 @@ Recognition runs locally on the Windows computer. Audio is kept in memory, sent 
 gateway after recording ends, and discarded after recognition. Install the offline model with
 `python tools/setup_voice_model.py` if the launcher did not install it.
 
-The command table includes common alternatives such as **向前** / **往前走**, **后退** / **向后走**,
-and **左转** / **向左转**. Polite wrappers such as **请你** and **帮我**, plus short endings such as
-**一下** or **吧**, are ignored. The recognized command still has to resolve to one table entry;
-negated, compound, or open-ended requests are rejected instead of partially executed. Matching uses
-only the small phrase table and string rules, independently of the speech model. **前滚翻**, **啄取**,
-**拾取**, **左踢**, and **右踢** map to the simulator's existing skills. The same-sound ASR result
-**卓取** or **劫取** is accepted for **啄取**; a lone ambiguous syllable is rejected. The station must be unlocked for
-movement and ordinary actions. **停止** remains available while locked. Walking and turning use
-700 ms pulses, with speed capped by the selected safety gear.
+The offline decoder adds 80 ms of silence before the utterance and 1 s after it to flush
+the streaming model's last chunk. This adds no recording time. A complete command can include
+polite requests and short endings, as in **小鸭，给我来个前滚翻吧**. Try **翻个跟头**,
+**捡起来**, **左脚踢一下** or **右脚踢一下** if short words are hard to recognize. Existing
+explicit aliases such as **卓取** and **劫取** still resolve directly to **啄取**.
+
+When a phrase fails to match, the gateway compares Mandarin syllables for these four skills.
+It requires at least two syllables, a matching character in the same position and one unique
+skill. A primary skill name may lack its final syllable. **钱滚** thus prompts a review of
+**前滚翻**. The operator has 10 seconds to confirm the suggestion once. A stop, a new voice
+request or a manual action invalidates it. The gateway checks current robot state again on
+confirmation. A single ambiguous syllable, a negated action or a compound request cannot
+start a skill. **停止** remains available while locked. Walking and turning use short pulses
+limited by the selected gear.
 
 The gateway also relays `robot.voice.event` notifications as `voice_event` updates to every open
 station page. The live 50 Hz `robot.state` feed remains the source of the model's actual pose and

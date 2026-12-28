@@ -5,7 +5,10 @@ import json
 import logging
 import math
 import os
+import time
+import uuid
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -18,13 +21,23 @@ from .models import ConnectRequest
 from .recorder import SessionRecorder
 from .ssh_tunnel import SshTunnelManager
 from .transport import RobotTransport
-from .voice import MAX_SECONDS, SAMPLE_RATE, OfflineRecognizer, VoiceCommands, VoiceUnavailable, microphone_status
+from .voice import MAX_SECONDS, SAMPLE_RATE, SKILLS, OfflineRecognizer, VoiceCommands, VoiceUnavailable, microphone_status
 from .watchdog import SafetyGate
 
 log = logging.getLogger("microduck-control-station")
 SIM_PORT = int(os.environ.get("MCS_SIM_PORT", "9877"))
 ROBOT_HOST = os.environ.get("MCS_ROBOT_HOST", "microduck.local")
 ROBOT_USER = os.environ.get("MCS_ROBOT_USER", "radxa")
+REVIEW_SECONDS = 10
+
+
+@dataclass(frozen=True)
+class VoiceReview:
+    request_id: str
+    text: str
+    skill: str
+    epoch: int
+    expires: float
 
 
 class Gateway:
@@ -48,6 +61,8 @@ class Gateway:
         self.safety = SafetyGate(self._zero_velocity)
         self.voice = OfflineRecognizer()
         self.voice_commands = VoiceCommands()
+        self._voice_request_id = ""
+        self._voice_review: VoiceReview | None = None
         self.voice_motion_task: asyncio.Task[None] | None = None
 
     async def broadcast(self, message: dict[str, Any]) -> None:
@@ -167,6 +182,7 @@ class Gateway:
 
     async def _disconnect(self) -> None:
         self.control_epoch += 1
+        self._voice_review = None
         await self._cancel_voice_motion()
         was_armed = self.armed or self.operator is not None
         # Drop the public session atomically before closing sockets. A late
@@ -211,6 +227,7 @@ class Gateway:
 
     async def _halt(self, transport: RobotTransport | None = None) -> None:
         self.control_epoch += 1
+        self._voice_review = None
         await self._cancel_voice_motion()
         transport = transport or self.transport
         if not transport:
@@ -253,16 +270,17 @@ class Gateway:
                     pass
 
     def _voice_context_is_current(
-        self, transport: RobotTransport | None, operator: WebSocket | None, epoch: int,
+        self, transport: RobotTransport | None, operator: WebSocket | None, epoch: int, request_id: str,
     ) -> bool:
         return (
             transport is not None and transport is self.transport and transport.connected
             and operator is not None and operator is self.operator and self.armed
-            and epoch == self.control_epoch
+            and epoch == self.control_epoch and request_id == self._voice_request_id
         )
 
     async def execute_voice(self, wav: bytes) -> dict[str, Any]:
-        request_id = str(__import__("uuid").uuid4())
+        request_id = self._voice_request_id = str(uuid.uuid4())
+        self._voice_review = None
         initial_transport = self.transport
         initial_operator = self.operator
         initial_epoch = self.control_epoch
@@ -278,19 +296,28 @@ class Gateway:
                                     "elapsed_ms": recognized["elapsed_ms"]}
         await self.broadcast({"type": "voice_event", "source": "host_voice", "request_id": request_id,
                               "text": text, "status": "recognized", "ts_ms": None})
+        if action is None and (skill := self.voice_commands.suggest(text)):
+            action = {"type": "suggest", "name": skill}
+        await self._dispatch_voice(response, action, initial_transport, initial_operator, initial_epoch)
+        return response
+
+    async def _dispatch_voice(
+        self, response: dict[str, Any], action: dict[str, Any] | None,
+        initial_transport: RobotTransport | None, initial_operator: WebSocket | None, initial_epoch: int,
+    ) -> None:
+        request_id, text = response["request_id"], response["text"]
         if not text:
-            response.update(status="unrecognized", reason="没有识别到清楚的指令")
+            response.update(status="unrecognized", reason="没听清，请再说一次")
         elif action is None:
-            reason = (f"只听清“{text}”，内容太短，未执行。请重说完整指令"
-                      if len(text) == 1 else "这句话不在语音指令表中")
-            response.update(status="refused", reason=reason)
-        elif action["type"] == "rpc" and action["method"] == "robot.stop":
+            response.update(status="refused", reason=self.voice_commands.explain_miss(text))
+        elif action.get("method") == "robot.stop":
             if initial_transport is not self.transport or not initial_transport or not initial_transport.connected:
                 response.update(status="refused", reason="机器人未连接")
             else:
                 await self._halt(initial_transport)
                 response.update(status="completed", intent=action["name"])
-        elif initial_transport is not self.transport or initial_operator is not self.operator or initial_epoch != self.control_epoch:
+        elif (initial_transport is not self.transport or initial_operator is not self.operator
+              or initial_epoch != self.control_epoch or request_id != self._voice_request_id):
             response.update(status="refused", reason="识别期间操控状态发生变化，请重新说一次")
         elif not self.transport or not self.transport.connected:
             response.update(status="refused", reason="请先连接机器人或模拟器")
@@ -302,13 +329,23 @@ class Gateway:
             response.update(status="refused", reason="仿真已暂停")
         elif self.latest_state and self.latest_state.get("skill"):
             response.update(status="refused", reason="当前动作尚未完成")
+        elif action["name"] in SKILLS and (
+            not self.latest_state or self.latest_state.get("seated") or self.latest_state.get("safety", {}).get("limp")
+        ):
+            response.update(status="refused", reason="请先确认已使能并站稳，再试这个动作")
+        elif action["type"] == "suggest":
+            skill = action["name"]
+            self._voice_review = VoiceReview(request_id, text, skill, initial_epoch, time.monotonic() + REVIEW_SECONDS)
+            asyncio.get_running_loop().call_later(REVIEW_SECONDS, self._expire_review, request_id)
+            response.update(status="suggested", suggestion=skill, example=self.voice_commands.examples[skill],
+                            review_ms=REVIEW_SECONDS * 1000)
         elif action["type"] == "noop":
             response.update(status="completed", intent=action["name"], reason="机器人已在目标姿态")
-        elif action["type"] == "move":
+        else:
             await self._cancel_voice_motion()
-            if not self._voice_context_is_current(initial_transport, initial_operator, initial_epoch):
+            if not self._voice_context_is_current(initial_transport, initial_operator, initial_epoch, request_id):
                 response.update(status="refused", reason="识别期间操控状态发生变化，请重新说一次")
-            else:
+            elif action["type"] == "move":
                 vx, vy, vyaw, limited = self.safety.limit_move(**action["params"])
                 await initial_transport.notify("robot.move", {"vx": vx, "vy": vy, "vyaw": vyaw})
                 self.voice_motion_task = asyncio.create_task(
@@ -316,10 +353,6 @@ class Gateway:
                 response.update(status="started", intent=action["name"])
                 if limited:
                     response["reason"] = "速度已按当前安全挡位限幅"
-        else:
-            await self._cancel_voice_motion()
-            if not self._voice_context_is_current(initial_transport, initial_operator, initial_epoch):
-                response.update(status="refused", reason="识别期间操控状态发生变化，请重新说一次")
             else:
                 result = await initial_transport.request(action["method"], action["params"])
                 if isinstance(result, dict) and result.get("accepted") is False:
@@ -327,10 +360,32 @@ class Gateway:
                                     reason=str(result.get("reason", "机器人拒绝了此指令")))
                 else:
                     response.update(status="accepted", intent=action["name"])
-        await self.broadcast({"type": "voice_event", "source": "host_voice", "request_id": request_id,
-                              "text": text, "intent": response.get("intent"), "status": response["status"],
-                              "reason": response.get("reason", ""), "ts_ms": None})
-        return response
+        await self.broadcast({"type": "voice_event", "source": "host_voice", **response, "ts_ms": None})
+
+    def _expire_review(self, request_id: str) -> None:
+        if self._voice_review and self._voice_review.request_id == request_id:
+            self._voice_review = None
+
+    async def _review_voice(self, message: dict[str, Any], client: WebSocket) -> None:
+        # Only the current operator can confirm. Never accept a skill name from
+        # the UI, and consume the suggestion before the first await.
+        review = self._voice_review
+        if not review or review.request_id != message.get("request_id") or client is not self.operator:
+            return
+        self._voice_review = None
+        response = {"request_id": review.request_id, "text": review.text}
+        if message.get("confirm") is not True or time.monotonic() >= review.expires or review.epoch != self.control_epoch:
+            await self.broadcast({"type": "voice_event", "source": "host_voice", **response,
+                                  "status": "cancelled", "reason": "本次建议已取消"})
+            return
+        action = {"name": review.skill, "type": "rpc", "method": "robot.do", "params": {"skill": review.skill}}
+        self.control_epoch += 1
+        try:
+            await self._dispatch_voice(response, action, self.transport, client, self.control_epoch)
+        except Exception:
+            log.exception("Confirmed voice skill failed")
+            await self.broadcast({"type": "voice_event", "source": "host_voice", **response,
+                                  "status": "refused", "reason": "没有收到动作确认，请检查连接和机器人状态"})
 
     async def _finish_voice_move(self, transport: RobotTransport, duration_ms: int,
                                  request_id: str, text: str, intent: str) -> None:
@@ -388,6 +443,9 @@ class Gateway:
             if client:
                 await client.send_json({"type": "event", "level": "error", "code": "IN_USE",
                                         "message": "其他窗口正在操控，请先在该窗口锁定操控"})
+            return
+        if kind == "voice_review" and client is not None:
+            await self._review_voice(message, client)
             return
         if kind == "rpc" and method.startswith("sim.") and self.target["target_type"] != "sim":
             return

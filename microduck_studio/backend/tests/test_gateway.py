@@ -1,5 +1,7 @@
 import asyncio
 import json
+from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 
@@ -42,6 +44,67 @@ def setup_gateway(tmp_path):
     owner, observer = Client(), Client()
     gateway.clients.update((owner, observer))
     return gateway, owner, observer
+
+
+async def start_voice_review(tmp_path):
+    gateway, owner, observer = setup_gateway(tmp_path)
+    await gateway.handle_ws_message({"type": "arm", "armed": True}, owner)
+    gateway.latest_state = {"seated": False, "safety": {"fallen": False, "limp": False}}
+    gateway.voice.recognize_wav = Mock(return_value={"text": "钱滚", "elapsed_ms": 35})
+    result = await gateway.execute_voice(b"audio")
+    assert result["text"] == "钱滚" and result["status"] == "suggested"
+    assert result["suggestion"] == "roulade" and result["example"] == "翻个跟头"
+    assert result["review_ms"] == 10000
+    assert not gateway.transport.commands
+    review = {"type": "voice_review", "request_id": result["request_id"], "confirm": True}
+    return gateway, owner, observer, review
+
+
+def test_voice_confirmation_is_operator_only_one_shot_and_uses_server_skill(tmp_path):
+    async def run():
+        gateway, owner, observer, review = await start_voice_review(tmp_path)
+        await gateway.handle_ws_message(review, observer)
+        await gateway.handle_ws_message({**review, "request_id": "stale"}, owner)
+        assert not gateway.transport.commands
+        await gateway.handle_ws_message({**review, "skill": "kick_left"}, owner)
+        await gateway.handle_ws_message(review, owner)
+        assert gateway.transport.commands == [("robot.do", {"skill": "roulade"})]
+        for client in (owner, observer):
+            assert client.messages[-1]["status"] == "accepted"
+            assert client.messages[-1]["intent"] == "roulade"
+            assert client.messages[-1]["request_id"] == review["request_id"]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("change", [
+    "cancel", "timeout", "lock", "stop", "new_voice", "move", "paused", "seated", "fallen", "limp", "busy",
+])
+def test_voice_confirmation_revalidates_session_and_robot(tmp_path, change):
+    async def run():
+        gateway, owner, _, review = await start_voice_review(tmp_path)
+        send = gateway.handle_ws_message
+        if change == "cancel":
+            await send({**review, "confirm": False}, owner)
+        elif change == "timeout":
+            gateway._voice_review = replace(gateway._voice_review, expires=0)
+        elif change == "lock":
+            await send({"type": "arm", "armed": False}, owner)
+            await send({"type": "arm", "armed": True}, owner)
+        elif change == "stop":
+            await send({"type": "rpc", "method": "robot.stop"}, owner)
+        elif change == "new_voice":
+            await gateway.execute_voice(b"new audio")
+        elif change == "move":
+            await send({"type": "move", "vx": .1}, owner)
+        elif change in {"paused", "seated"}:
+            gateway.latest_state[change] = True
+        elif change in {"fallen", "limp"}:
+            gateway.latest_state["safety"][change] = True
+        elif change == "busy":
+            gateway.latest_state["skill"] = "kick_left"
+        await send(review, owner)
+        assert "robot.do" not in [name for name, _ in gateway.transport.commands]
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("stop", ["close", "other_stop"])

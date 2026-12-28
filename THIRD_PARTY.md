@@ -9,4 +9,6 @@ Microduck Control Station is an independent project. This repository includes se
 - [Rhoban BAM](https://github.com/Rhoban/bam/tree/7aa9bb8c2d6d926fb60972e3de121893a3d7d6ec) provides actuator models and parameters. See [Apache-2.0](assets/vendor/bam/LICENSE).
 - The optional offline Chinese voice feature installs the `sherpa-onnx` Python runtime from PyPI and downloads model weights from the upstream sherpa-onnx release. The weights are not redistributed in this repository. See the upstream terms and [voice model notes](assets/voice/README.md).
 
+- [pypinyin 0.55.0](https://github.com/mozillazg/python-pinyin) generated the compact Mandarin syllable index for skill suggestions. See its [MIT license](assets/voice/PYPINYIN-LICENSE.txt). The generator is optional and the runtime only reads the JSON index.
+
 The Python and npm packages installed at setup time retain their own licenses.

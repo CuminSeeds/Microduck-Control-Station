@@ -201,12 +201,24 @@ nav button[aria-pressed=true] svg { stroke-width: 2.4; }
 .voice-button.listening { background: #ffcf76; box-shadow: 0 0 0 3px #ffb63633; }
 .voice-meter { height: 22px; display: flex; align-items: center; justify-content: center; gap: 3px; }
 .voice-meter i { width: 3px; height: 16px; border-radius: 3px; background: #e39b26; transition: transform .08s; }
-.voice-result { min-width: 0; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12px; }
+.voice-result { min-width: 0; display: flex; align-items: center; gap: 5px 7px; flex-wrap: wrap; font-size: 12px; overflow-wrap: anywhere; }
+.voice-button + .voice-result { grid-column: 2 / -1; }
 .voice-result > span { color: #6b6a63; }
 .voice-result > .voice-error { color: #a93621; font-weight: 650; }
 .voice-result b { color: #76736b; font-size: 10px; }
 .voice-result em { color: #18704e; font-style: normal; font-size: 11px; font-weight: 800; }
+.voice-result em:is([data-status="suggested"], [data-status="refused"], [data-status="unrecognized"]) { color: #955205; }
+.voice-result em[data-status="cancelled"] { color: var(--quiet); }
 .voice-result small { width: 100%; color: #ad572c; font-size: 11px; }
+.voice-review {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px;
+}
+.voice-review > div { flex: 1 0 auto; }
+.voice-review small { display: block; color: var(--quiet); font-size: 11px; }
+.voice-review button { min-height: 34px; padding: 0 10px; background: var(--paper); border: 1px solid var(--line); }
+.voice-review .confirm-skill { background: var(--yellow); border-color: #e3aa40; color: #44320c; }
+.voice-review button:disabled { opacity: .55; }
 .skill-grid button {
   flex-direction: column; position: relative; gap: 3px; padding: 7px 0; height: clamp(80px, 11.6vh, 124px);
   font-size: 13px; background: #faf9f5; border-radius: 12px; border: 1px solid #e9e7df;

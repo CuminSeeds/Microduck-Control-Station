@@ -6,7 +6,10 @@ import { VoiceCapture } from './voiceCapture'
 
 type Recording = { name: string; size: number; modified: number }
 type VoiceStatus = { available: boolean; runtime?: string | null; model?: string; missing?: string[]; sample_rate?: number; max_seconds?: number }
-type VoiceEvent = { request_id?: string; source?: string; text?: string; intent?: string; status?: string; reason?: string; ts_ms?: number | null }
+type VoiceEvent = {
+  request_id?: string; source?: string; text?: string; intent?: string; status?: string; reason?: string; ts_ms?: number | null
+  suggestion?: string; example?: string; review_ms?: number
+}
 
 async function within<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
   let timer = 0
@@ -83,8 +86,20 @@ export function useStation() {
   const voiceCapture = useRef<VoiceCapture | null>(null)
   const voiceFinish = useRef<() => void>(() => {})
   const voiceRequest = useRef<AbortController | null>(null)
+  const clearReview = useCallback(() => {
+    setVoiceEvent(event => event?.status === 'suggested' ? null : event)
+  }, [])
+  useEffect(() => {
+    if (voiceEvent?.status !== 'suggested') return
+    const timer = window.setTimeout(() => {
+      setVoiceEvent(current => current === voiceEvent
+        ? { ...current, status: 'cancelled', reason: '确认已超时，可以重新说一次' } : current)
+    }, voiceEvent.review_ms ?? 10000)
+    return () => window.clearTimeout(timer)
+  }, [voiceEvent])
 
   const cancelVoice = useCallback(() => {
+    clearReview()
     const capture = voiceCapture.current
     voiceCapture.current = null
     voiceFinish.current = () => {}
@@ -95,7 +110,7 @@ export function useStation() {
     setVoiceBusy(false)
     setVoiceLevel(0)
     if (capture) void capture.cancel()
-  }, [])
+  }, [clearReview])
   const [pressed, setPressed] = useState<string[]>([])
   const [chirping, setChirping] = useState(false)
   const chirp = useRef<HTMLAudioElement | null>(null)
@@ -120,8 +135,14 @@ export function useStation() {
     const ws = socket.current
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload))
   }, [])
+  const reviewVoice = (confirm: boolean) => {
+    if (!canDrive || voiceEvent?.status !== 'suggested' || !voiceEvent.request_id) return
+    clearReview()
+    send({ type: 'voice_review', request_id: voiceEvent.request_id, confirm })
+  }
   const adjust = useCallback((index: number | 'head' | 'all', value = 0) => {
     if (!canDrive) return
+    clearReview()
     const next = [...poseRef.current]
     if (typeof index === 'number') next[index] = value
     else next.fill(0, 0, index === 'head' ? 4 : 7)
@@ -133,7 +154,7 @@ export function useStation() {
       send({ type: 'pose', z: 0, roll, pitch, active: !!(roll || pitch) })
     }
     if (index === 6 || index === 'all') send({ type: 'mouth', open })
-  }, [canDrive, send])
+  }, [canDrive, clearReview, send])
   const refreshRecordings = useCallback(async () => {
     try {
       const response = await fetch('/api/recordings')
@@ -388,6 +409,7 @@ export function useStation() {
     if (live) send({ type: 'gear', gear: value })
   }
   const rpc = useCallback((method: string, params: object = {}) => {
+    clearReview()
     if (['robot.init', 'robot.rest', 'sim.reset'].includes(method)) {
       poseRef.current = poseRef.current.map(() => 0)
       setPose(poseRef.current)
@@ -395,7 +417,7 @@ export function useStation() {
     }
     if (method === 'robot.stop') emotionAudio.stop()
     send({ type: 'rpc', method, params })
-  }, [emotionAudio, send])
+  }, [clearReview, emotionAudio, send])
   const stop = useCallback(() => {
     if (!live) return
     if (canDrive) release()
@@ -457,10 +479,12 @@ export function useStation() {
 
   // Pointer capture and keyboard input share the same velocity ramp.
   const press = useCallback((source: string, key?: string) => {
-    if (key && canDrive) inputs.current.set(source, key)
-    else if (!inputs.current.delete(source)) return
+    if (key && canDrive) {
+      clearReview()
+      inputs.current.set(source, key)
+    } else if (!inputs.current.delete(source)) return
     setPressed(Array.from(inputs.current.values()))
-  }, [canDrive])
+  }, [canDrive, clearReview])
   useEffect(() => {
     if (!live) return
     const down = (event: KeyboardEvent) => {
@@ -531,6 +555,6 @@ export function useStation() {
   return { feed, state, target, setTarget, connected, online, busy, armed, live, canDrive, gear, events, error, setError,
     clear,
     diagnostics, recordings, replayName, setReplayName, speed, setSpeed, recording, pressed, refreshRecordings, connect,
-    voiceStatus, voiceStarting, voiceRecording, voiceBusy, voiceLevel, voiceProblem, voiceEvent, startVoice, stopVoice,
+    voiceStatus, voiceStarting, voiceRecording, voiceBusy, voiceLevel, voiceProblem, voiceEvent, startVoice, stopVoice, reviewVoice,
     disconnect, toggleRecording, selectGear, rpc, stop, toggleArm, skill, chirping, press, pose, adjust }
 }

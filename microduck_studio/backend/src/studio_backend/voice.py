@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import array
 import io
+import json
 import re
 import threading
 import time
 import wave
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 MAX_SECONDS = 8.0
 SAMPLE_RATE = 16_000
 MODEL_NAME = "sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01"
+SKILLS = frozenset({"ground_pick", "roulade", "kick_left", "kick_right"})
+VOICE_DIR = Path(__file__).resolve().parents[4] / "assets" / "voice"
 
 
 class VoiceUnavailable(RuntimeError):
@@ -104,7 +107,13 @@ class OfflineRecognizer:
         with self._lock:
             recognizer = self._load()
             stream = recognizer.create_stream()
-            stream.accept_waveform(SAMPLE_RATE, [sample / 32768.0 for sample in samples])
+            # This streaming CTC model decodes whole chunks with right context.
+            # Give it a short lead-in and flush the last partial chunk offline.
+            # The padding is synthetic, outside the user's 8-second audio budget.
+            audio = [0.0] * (SAMPLE_RATE * 80 // 1000)
+            audio.extend(sample / 32768.0 for sample in samples)
+            audio.extend([0.0] * SAMPLE_RATE)
+            stream.accept_waveform(SAMPLE_RATE, audio)
             stream.input_finished()
             while recognizer.is_ready(stream):
                 recognizer.decode_stream(stream)
@@ -116,61 +125,93 @@ class OfflineRecognizer:
 class VoiceCommands:
     # Keep command parsing deterministic and cheap enough to share with the
     # Radxa runtime. Speech recognition is a separate component.
-    _wake_prefixes = ("小鸭小鸭", "小鸭子", "小鸭", "鸭鸭", "microduck")
     _polite_prefixes = (
+        "小鸭小鸭", "小鸭子", "小鸭", "鸭鸭", "microduck",
+        "我想看你", "给我", "表演一个", "表演个", "表演", "来一个", "来个", "做一个", "做个",
         "我想让你", "我想请你", "麻烦你帮我", "请你帮我", "可以帮我", "麻烦你",
         "请帮我", "请你", "帮我", "麻烦", "请", "我想", "现在", "能不能", "可不可以",
     )
     _polite_suffixes = (
         "可以吗", "行不行", "好吗", "行吗", "谢谢", "一下下", "一会儿", "一会",
-        "一下", "一点", "吧", "呀", "啦",
+        "一下", "一点", "吧", "呀", "啦", "嘛", "呗",
     )
-    _negations = ("不要", "别再", "别", "不许", "不准", "不用", "无需", "不能", "不想")
+    _negative = ("不", "别", "没", "勿", "禁止")
+    _compound = ("然后", "接着", "再", "或者", "还是", "同时")
+    _punctuation = re.compile(r"[\s，。！？、,.!?；;:：…·\"'“”‘’（）()【】\[\]{}]+")
 
     def __init__(self, path: Path | None = None) -> None:
-        if path is None:
-            path = Path(__file__).resolve().parents[4] / "assets" / "voice" / "commands.zh-CN.json"
-        import json
+        path = path or VOICE_DIR / "commands.zh-CN.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         self.phrases = {
-            re.sub(r"[\s，。！？、,.!?；;:：]+", "", phrase): intent
+            self._punctuation.sub("", phrase).lower(): intent
             for intent, phrases in data["commands"].items()
             for phrase in phrases
         }
+        self.examples = data.get("skill_examples", {})
+        groups = json.loads((VOICE_DIR / "syllables.zh-CN.json").read_text(encoding="utf-8"))
+        self._sounds = {ch: sound for sound, chars in groups.items() for ch in chars}
+        self._alternatives: dict[tuple[str, ...], list[tuple[str, str]]] = {}
+        for phrase, skill in self.phrases.items():
+            if skill not in SKILLS or skill not in self.examples:
+                continue
+            self._index(phrase, skill)
+            # Only the primary skill name may be missing a final syllable.
+            if len(phrase) >= 3 and phrase == data["commands"][skill][0]:
+                self._index(phrase[:-1], skill)
+
+    def _key(self, phrase: str) -> tuple[str, ...]:
+        return tuple(self._sounds.get(ch, ch) for ch in phrase)
+
+    def _index(self, phrase: str, skill: str) -> None:
+        self._alternatives.setdefault(self._key(phrase), []).append((phrase, skill))
+
+    def _forms(self, text: str) -> Iterator[str]:
+        candidate = self._punctuation.sub("", text or "").lower()
+        while candidate:
+            yield candidate
+            prefix = next((p for p in self._polite_prefixes if candidate.startswith(p)), None)
+            if prefix:
+                candidate = candidate[len(prefix):]
+                continue
+            suffix = next((s for s in self._polite_suffixes if candidate.endswith(s)), None)
+            if not suffix:
+                break
+            candidate = candidate[:-len(suffix)]
+
+    def suggest(self, text: str) -> str | None:
+        """Suggest a single skill for review. Never turn phonetics into an action."""
+        matches = set()
+        for form in self._forms(text):
+            if form in self.phrases:
+                return None
+            if len(form) < 2 or any(w in form for w in self._negative + self._compound):
+                continue
+            for phrase, skill in self._alternatives.get(self._key(form), ()):
+                # Require some literal evidence too, e.g. 做题 isn't 左踢.
+                if any(a == b for a, b in zip(phrase, form)):
+                    matches.add(skill)
+        return matches.pop() if len(matches) == 1 else None
+
+    def explain_miss(self, text: str) -> str:
+        forms = list(self._forms(text))
+        core = forms[-1] if forms else ""
+        if any(w in core for w in self._negative):
+            return "听到了否定词，没有执行动作"
+        if any(w in core for w in self._compound):
+            return "一次只说一个动作吧"
+        if len(core) == 1:
+            return f"只听清“{core}”，未执行。请重说完整指令"
+        if core.endswith("取"):
+            return "想让小鸭低头啄取的话，可以说「捡起来」"
+        if "踢" in core or (len(core) > 1 and "<unk>" in core and self._key(core)[0] in ("zuo", "you")):
+            return "有几个音没听清，试试说「左脚踢一下」或「右脚踢一下」"
+        if "<unk>" in text:
+            return "有几个音没听清，请再说一次"
+        return "没听懂要做哪个动作。可以说「翻个跟头」或「捡起来」"
 
     def parse(self, text: str, state: dict[str, Any] | None) -> dict[str, Any] | None:
-        normalized = re.sub(
-            r"[\s，。！？、,.!?；;:：…·\"'“”‘’（）()【】\[\]{}]+", "", text or "",
-        ).strip().lower()
-        for prefix in self._wake_prefixes:
-            if normalized.startswith(prefix):
-                normalized = normalized[len(prefix):]
-                break
-
-        # Exact aliases always win, including explicit commands such as “别动”.
-        intent = self.phrases.get(normalized)
-        if not intent:
-            # Trim only known conversational wrappers. Unknown extra words and
-            # compound commands remain unmatched so they cannot trigger a
-            # partial, surprising action.
-            candidate = normalized
-            while candidate:
-                intent = self.phrases.get(candidate)
-                if intent:
-                    break
-                for prefix in self._polite_prefixes:
-                    if candidate.startswith(prefix):
-                        candidate = candidate[len(prefix):]
-                        break
-                else:
-                    for suffix in self._polite_suffixes:
-                        if candidate.endswith(suffix):
-                            candidate = candidate[:-len(suffix)]
-                            break
-                    else:
-                        break
-            if not intent and any(word in candidate for word in self._negations):
-                return None
+        # Only a whole, explicitly supported command can execute automatically.
+        intent = next((self.phrases[f] for f in self._forms(text) if f in self.phrases), None)
         if intent == "stop":
             return {"name": intent, "type": "rpc", "method": "robot.stop", "params": {}}
         if not intent:
@@ -183,7 +224,7 @@ class VoiceCommands:
             return {"name": intent, "type": "rpc", "method": "robot.do", "params": {"skill": "sit_toggle"}}
         if intent == "chirp":
             return {"name": intent, "type": "rpc", "method": "robot.sound", "params": {"tag": "chirp"}}
-        if intent in {"ground_pick", "roulade", "kick_left", "kick_right"}:
+        if intent in SKILLS:
             return {"name": intent, "type": "rpc", "method": "robot.do", "params": {"skill": intent}}
         emotions = {
             "emotion_yes": "yes", "emotion_no": "no", "emotion_curious": "curious",

@@ -4,6 +4,7 @@ import array
 import asyncio
 import io
 import wave
+from unittest.mock import Mock
 
 import pytest
 
@@ -54,6 +55,9 @@ def test_voice_commands_accept_common_aliases_and_polite_wrappers(phrase, intent
 
 @pytest.mark.parametrize(("phrase", "skill"), [
     ("前滚翻", "roulade"),
+    ("小鸭，给我来一个前滚翻吧", "roulade"),
+    ("能不能给我表演一个前滚翻", "roulade"),
+    ("往前翻个跟头", "roulade"),
     ("翻个跟头", "roulade"),
     ("啄取", "ground_pick"),
     ("卓取", "ground_pick"),
@@ -69,6 +73,61 @@ def test_voice_commands_map_simulator_skills(phrase, skill):
     assert result == {
         "name": skill, "type": "rpc", "method": "robot.do", "params": {"skill": skill},
     }
+
+
+@pytest.mark.parametrize(("text", "skill"), [
+    ("钱滚", "roulade"),
+    ("前滚", "roulade"),
+    ("小鸭，来个钱滚翻吧", "roulade"),
+    ("请你表演前滚饭", "roulade"),
+    ("潜滚番", "roulade"),
+    ("桌取", "ground_pick"),
+    ("捡起莱", "ground_pick"),
+    ("左提", "kick_left"),
+    ("用右脚提一下", "kick_right"),
+])
+def test_phonetic_matches_are_suggestions_only(text, skill):
+    commands = VoiceCommands()
+    assert commands.parse(text, None) is None
+    assert commands.suggest(text) == skill
+    assert commands.parse(commands.examples[skill], None)["name"] == skill
+
+
+@pytest.mark.parametrize("text", [
+    "卢", "钱", "滚", "做题", "钱滚以后左踢", "左踢右踢", "不要钱滚翻", "别前滚",
+    "我不想看你前滚翻", "前滚翻还是左踢", "开门", "不要前滚翻", "说说前滚翻是什么",
+])
+def test_ambiguous_text_is_not_actionable(text):
+    commands = VoiceCommands()
+    assert commands.parse(text, None) is None
+    assert commands.suggest(text) is None
+
+
+@pytest.mark.parametrize(("text", "feedback"), [
+    ("劢取", "捡起来"), ("做<unk>", "左脚踢一下"), ("不要钱滚翻", "否定词"),
+    ("向前走然后右转", "一个动作"), ("左脚<unk>", "左脚踢一下"),
+])
+def test_unclear_audio_has_contextual_feedback(text, feedback):
+    commands = VoiceCommands()
+    assert commands.parse(text, None) is None
+    assert commands.suggest(text) is None
+    assert feedback in commands.explain_miss(text)
+
+
+def test_offline_decoder_supplies_final_context_without_shortening_the_recording():
+    recognizer = OfflineRecognizer()
+    model = recognizer._recognizer = Mock()
+    model.is_ready.side_effect = [True, False]
+    model.get_result.return_value = "前滚翻"
+    payload = make_wav(8.0)[:-2] + b"\x00\x40"
+    assert recognizer.recognize_wav(payload)["text"] == "前滚翻"
+    stream = model.create_stream.return_value
+    rate, samples = stream.accept_waveform.call_args.args
+    assert rate == 16000
+    assert samples.index(0.5) >= rate * 8 - 1
+    assert samples[-rate:] == [0.0] * rate
+    stream.input_finished.assert_called_once()
+    model.decode_stream.assert_called_once_with(stream)
 
 
 @pytest.mark.parametrize("phrase", [

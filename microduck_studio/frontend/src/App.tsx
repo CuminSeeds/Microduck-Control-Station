@@ -136,6 +136,11 @@ function Drive({ s }: { s: Station }) {
   const disabled = !s.canDrive
   const active = s.state?.skill
   const skillName = skills.find(([, action]) => action === active)?.[2] ?? emotions.get(active ?? '')
+  const voice = s.voiceEvent
+  const acceptedSkill = voice?.status === 'accepted' && skills.find(([, action]) => action === voice.intent)?.[2]
+  const suggestion = voice?.source === 'host_voice' && voice.status === 'suggested' && !s.voiceBusy
+    && !s.voiceRecording && !s.voiceStarting && !s.voiceProblem
+    ? skills.find(([, action]) => action === voice.suggestion)?.[2] : undefined
   const phase = s.state?.skillPhase
   const kick = s.state?.lastKick
   const chirping = s.chirping || (s.state?.chirping && !s.state.paused)
@@ -181,11 +186,11 @@ function Drive({ s }: { s: Station }) {
           aria-label={s.voiceRecording ? '结束录音并识别' : s.voiceStarting ? '等待麦克风权限' : '开始语音指令'}>
           <Mic/>{s.voiceRecording ? '结束并识别' : s.voiceStarting ? '打开麦克风…' : s.voiceBusy ? '本地识别中' : s.voiceProblem ? '重试语音' : '语音指令'}
         </button>
-        <div className="voice-meter" aria-hidden="true">
+        {s.voiceRecording && <div className="voice-meter" aria-hidden="true">
           {Array.from({ length: 15 }, (_, index) => <i key={index} style={{
             transform: 'scaleY(' + Math.max(.12, Math.min(1, s.voiceLevel * 12 * ((index % 3 + 1) / 2))) + ')',
           }}/>)}
-        </div>
+        </div>}
         <div className="voice-result" aria-live="polite">
           {!s.voiceStatus.available
             ? <span>语音模型未就绪，运行 tools\setup_voice_model.py</span>
@@ -197,12 +202,25 @@ function Drive({ s }: { s: Station }) {
                 ? <span>正在本机离线识别…</span>
               : s.voiceProblem
                 ? <span className="voice-error" role="alert">{s.voiceProblem}</span>
-              : s.voiceEvent?.text
-                ? <><b>{s.voiceEvent.source === 'robot_voice' ? '板端语音' : '上位机语音'}</b>
-                  <span>“{s.voiceEvent.text}”</span><em>{voiceStatusLabel(s.voiceEvent.status)}</em>
-                  {s.voiceEvent.reason && <small>{s.voiceEvent.reason}</small>}</>
-                : <span>试试「向前走」「站起来」「坐下」「鸣叫」。动作需解锁，停止指令可随时使用。</span>}
+              : voice?.text || voice?.reason
+                ? <><b>{voice.source === 'robot_voice' ? '板端语音' : '上位机语音'}</b>
+                  {voice.text && <span>“{voice.text.replace(/<unk>/g, '…')}”</span>}
+                  <em data-status={voice.status}>{voiceStatusLabel(voice.status)}{acceptedSkill && ' · ' + acceptedSkill}</em>
+                  {voice.reason && <small>{voice.reason}</small>}</>
+                : <span>试试「翻个跟头」「捡起来」「左脚踢一下」。{disabled ? '解锁后可做动作，锁定时可以说「停止」。' : ''}</span>}
         </div>
+        {suggestion && <div className="voice-review" role="group" aria-label="确认语音动作">
+          <div role="status">想让我{suggestion}吗？
+            <small>{disabled ? '等待操控窗口确认' : <>{(voice?.review_ms ?? 10000) / 1000} 秒内确认，或重说「{voice?.example}」</>}</small>
+          </div>
+          {!disabled && <>
+            <button onClick={() => s.reviewVoice(false)}>取消</button>
+            <button className="confirm-skill" onClick={() => s.reviewVoice(true)}
+              disabled={!s.state || !!active || s.state.seated || s.state.paused || s.state.safety.fallen || s.state.safety.limp}>
+              <Check/>执行{suggestion}
+            </button>
+          </>}
+        </div>}
       </div>
     </section>
     <section className="skills">
@@ -232,7 +250,7 @@ function Drive({ s }: { s: Station }) {
 function voiceStatusLabel(status?: string) {
   return ({
     listening: '聆听中', recognized: '已识别', accepted: '已接受', started: '执行中',
-    completed: '已完成', refused: '未执行', unrecognized: '未识别',
+    completed: '已完成', refused: '未执行', unrecognized: '未识别', suggested: '待确认', cancelled: '已取消',
   } as Record<string, string>)[status ?? ''] ?? ''
 }
 
